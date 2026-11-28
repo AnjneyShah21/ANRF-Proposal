@@ -2,7 +2,7 @@
 
 **AdaptiveGrid AI: An India-Specific Multimodal Weather Foundation Model with Uncertainty-Aware Renewable Energy Forecasting, Federated Edge Intelligence and Grid Integration**
 
-A research software prototype for the ANRF AISE Category B Challenge 6. It is not an ANRF-approved project, operational forecast service, grid controller, or nationally validated model. The Git repository does not bundle raw datasets or model checkpoints. A local development dataset/checkpoint was used for a mixed-result weather experiment documented in `research/results/`; there are no measured plant-generation results, official benchmark scores, hardware readings, host integration or financial-savings evidence.
+A research software prototype for the ANRF AISE Category B Challenge 6. It is not an ANRF-approved project, operational forecast service, grid controller, or nationally validated model. The Git repository does not bundle raw datasets or model checkpoints. Public datasets now support a Bengaluru weather-development run and an India daily solar/wind generation pilot; neither is the ANRF benchmark or a plant-level forecast. The India generation model loses to persistence in the held-out period. There are no official benchmark scores, hardware readings, host integration or financial-savings evidence.
 
 ## What works today
 
@@ -57,6 +57,8 @@ Input CSV minimally requires `timestamp` (ISO-8601) and `site_id`. Add source, u
 The Annexure specifies development references for 2020–2024 and 2025 evaluation, including ERA5-Land/ERA5, 100 surface stations, Meteosat-9 IODC, IMERG Final V07, with IFS and climatology. No such files are bundled; obtain them through ANRF and honor access/licensing. Training, calibration and selection data must be available by 2024-12-31; 2025 is held out for fixed-checkpoint historical evaluation. The acceptance target is at least 10% lower RMSE than each baseline separately in every mandatory reference-variable-lead combination, plus absolute thresholds defined by the Benchmark Specification. Those limits are not reproduced here because they are not in the Annexure text.
 
 See [ANRF_REQUIREMENTS.md](ANRF_REQUIREMENTS.md) for an Annexure-to-code traceability matrix and a separate list of user-requested additions. See [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md) for precise evidence and outstanding resources.
+
+Public-data pilot results are documented in [`research/results/india_posoco_daily_renewables_2017_2022.md`](research/results/india_posoco_daily_renewables_2017_2022.md). Rebuild the joined source data with `python3 scripts/prepare_india_public_dataset.py`; the source is [Zenodo record 7824872](https://zenodo.org/records/7824872), CC BY 4.0. This gives us real Indian daily solar/wind generation labels, but no fine-resolution plant data or NWP covariates.
 
 ## Hardware and MQTT
 

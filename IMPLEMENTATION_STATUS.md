@@ -1,8 +1,10 @@
 # Implementation status
 
-Updated 2026-11-28. The software prototype now includes a working local dashboard, train/infer/evaluate path, optional development data fetch, grid/financial simulations and network/FL components. It remains a research prototype and does not meet the national-scale ANRF Challenge 6 acceptance criteria. No ANRF approval, host, consortium, field deployment or funding is claimed. The prior AdaptiveML URL returned “Repository not found” during inspection; no code was copied or modified there. The local NASA POWER fetch and small checkpoint are git-ignored; only code and the result report are committed.
+Updated 2026-11-28. The software prototype now includes a working local dashboard, train/infer/evaluate path, public development data fetches, grid/financial simulations and network/FL components. It remains a research prototype and does not meet the national-scale ANRF Challenge 6 acceptance criteria. No ANRF approval, host, consortium, field deployment or funding is claimed. Public India daily generation data has now been prepared and evaluated; results and limitations are in `research/results/india_posoco_daily_renewables_2017_2022.md`. Raw/processed data and checkpoints remain git-ignored; code and result reports are committed.
 
 A real NASA POWER Bengaluru hourly dataset and trained small checkpoint were used for the development experiment documented at [`research/results/nasa_power_bengaluru_2024.md`](research/results/nasa_power_bengaluru_2024.md). The CSV, sidecar and checkpoint are excluded from Git under `data/raw/` and `artifacts/`. This is an hourly single-point experiment, not an official ANRF dataset or benchmark; the small test-set model beats persistence for some variable/lead pairs and loses for others. No official performance success is claimed.
+
+A public India renewable-generation pilot used POSOCO-reported daily solar and wind generation from Zenodo 7824872 (CC BY 4.0), 1,918 overlapping regional/national-aggregate records, and a chronological 70/15/15 split. Its compact model underperformed persistence at 1- and 7-day leads for both solar and wind. This is real Indian generation-label evidence, but not a 15-minute/plant-level weather-to-power benchmark. The download and preparation are reproducible using `python3 scripts/prepare_india_public_dataset.py`.
 
 ## Implemented and exercised
 
