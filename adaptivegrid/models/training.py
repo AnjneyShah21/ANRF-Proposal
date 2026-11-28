@@ -65,7 +65,7 @@ def _physical_projection(head, variable_names, point, quantiles):
                 point[...,j]=np.clip(point[...,j],0.0,100.0); quantiles[...,j,:]=np.clip(quantiles[...,j,:],0.0,100.0)
     return point,quantiles
 
-def train_csv(csv_path, output_dir, *, feature_cols, solar_col=None, wind_col=None, net_load_col=None, lookback=16, leads=(1,), epochs=20, batch_size=32, learning_rate=1e-3, seed=7, width=64, num_threads=1, quantiles=(.05,.1,.25,.5,.75,.9,.95)):
+def train_csv(csv_path, output_dir, *, feature_cols, solar_col=None, wind_col=None, net_load_col=None, lookback=16, leads=(1,), epochs=20, batch_size=32, learning_rate=1e-3, seed=7, width=64, num_threads=1, quantiles=(.05,.1,.25,.5,.75,.9,.95), train_end=None, validation_end=None, test_start=None, test_end=None):
     frame=pd.read_csv(csv_path); frame["timestamp"]=pd.to_datetime(frame["timestamp"],utc=True,errors="coerce")
     if frame.timestamp.isna().any() or not {"site_id","timestamp"}<=set(frame): raise ValueError("CSV needs valid timestamp and site_id columns")
     if frame.duplicated(["site_id","timestamp"]).any(): raise ValueError("duplicate site/timestamp rows")
@@ -82,7 +82,18 @@ def train_csv(csv_path, output_dir, *, feature_cols, solar_col=None, wind_col=No
     if not cadences or not np.allclose(cadences,cadences[0],rtol=0,atol=1e-6): raise ValueError("sites must share one regular sampling interval for row-step lead semantics")
     sample_interval_seconds=cadences[0]
     arrays=make_windows(frame,feature_cols=feature_cols,weather_cols=feature_cols,solar_col=solar_col,wind_col=wind_col,net_load_col=net_load_col,lookback=lookback,leads=leads)
-    train_mask,val_mask,test_mask=_split_masks(arrays.target_time)
+    explicit_dates=(train_end,validation_end,test_start,test_end)
+    if any(v is not None for v in explicit_dates):
+        if any(v is None for v in explicit_dates): raise ValueError("fixed date splits require train_end, validation_end, test_start and test_end")
+        boundaries=[pd.to_datetime(v,utc=True).value for v in explicit_dates]
+        if not boundaries[0]<boundaries[1]<boundaries[2]<=boundaries[3]: raise ValueError("fixed split dates must satisfy train_end < validation_end < test_start <= test_end")
+        train_mask=arrays.target_time<=boundaries[0]
+        val_mask=(arrays.target_time>boundaries[0])&(arrays.target_time<=boundaries[1])
+        test_mask=(arrays.target_time>=boundaries[2])&(arrays.target_time<=boundaries[3])
+        split_policy={"mode":"fixed_target_time","train_end":pd.to_datetime(boundaries[0],utc=True).isoformat(),"validation_end":pd.to_datetime(boundaries[1],utc=True).isoformat(),"test_start":pd.to_datetime(boundaries[2],utc=True).isoformat(),"test_end":pd.to_datetime(boundaries[3],utc=True).isoformat()}
+    else:
+        train_mask,val_mask,test_mask=_split_masks(arrays.target_time)
+        split_policy={"mode":"chronological_70_15_15"}
     if min(train_mask.sum(),val_mask.sum(),test_mask.sum())<1: raise ValueError("Need enough chronological windows for train/validation/test splits")
     # Input normalization uses training examples only.
     xmean=arrays.x[train_mask].reshape(-1,len(feature_cols)).mean(0); xstd=arrays.x[train_mask].reshape(-1,len(feature_cols)).std(0); xstd[xstd<1e-8]=1
@@ -136,7 +147,7 @@ def train_csv(csv_path, output_dir, *, feature_cols, solar_col=None, wind_col=No
     torch.save({"state_dict":model.state_dict(),"variables":len(feature_cols),"width":width,"horizons":len(leads),"quantiles":model.quantiles},model_path)
     checkpoint_sha256=hashlib.sha256(model_path.read_bytes()).hexdigest()
     source_sidecar=Path(csv_path).with_suffix(".metadata.json")
-    metadata={"model":"SharedWeatherModel","checkpoint":"checkpoint.pt","checkpoint_sha256":checkpoint_sha256,"feature_cols":feature_cols,"solar_col":solar_col,"wind_col":wind_col,"net_load_col":net_load_col,"lookback":lookback,"lead_steps":list(leads),"sample_interval_seconds":sample_interval_seconds,"x_mean":xmean.tolist(),"x_std":xstd.tolist(),"target_stats":ystats,"target_columns":target_columns,"splits":{"train":int(train_mask.sum()),"validation":int(val_mask.sum()),"test":int(test_mask.sum())},"split_target_time_utc":{"train_end":pd.to_datetime(arrays.target_time[train_mask].max(),utc=True).isoformat(),"validation_end":pd.to_datetime(arrays.target_time[val_mask].max(),utc=True).isoformat(),"test_start":pd.to_datetime(arrays.target_time[test_mask].min(),utc=True).isoformat()},"test_metrics_by_head_variable_lead":metrics,"quantiles":list(model.quantiles),"seed":seed,"epochs":epochs,"batch_size":batch_size,"learning_rate":learning_rate,"width":width,"environment":{"python":sys.version.split()[0],"torch":torch.__version__,"numpy":np.__version__,"pandas":pd.__version__,"device":"cpu"},"input_csv_name":Path(csv_path).name,"input_csv_sha256":hashlib.sha256(Path(csv_path).read_bytes()).hexdigest(),"data_provenance":sorted(frame.source.dropna().astype(str).unique().tolist()) if "source" in frame else ["user-supplied CSV; source not declared"],"data_metadata_sidecar":str(source_sidecar.name) if source_sidecar.exists() else None}
+    metadata={"model":"SharedWeatherModel","checkpoint":"checkpoint.pt","checkpoint_sha256":checkpoint_sha256,"feature_cols":feature_cols,"solar_col":solar_col,"wind_col":wind_col,"net_load_col":net_load_col,"lookback":lookback,"lead_steps":list(leads),"sample_interval_seconds":sample_interval_seconds,"x_mean":xmean.tolist(),"x_std":xstd.tolist(),"target_stats":ystats,"target_columns":target_columns,"split_policy":split_policy,"splits":{"train":int(train_mask.sum()),"validation":int(val_mask.sum()),"test":int(test_mask.sum())},"split_target_time_utc":{"train_end":pd.to_datetime(arrays.target_time[train_mask].max(),utc=True).isoformat(),"validation_end":pd.to_datetime(arrays.target_time[val_mask].max(),utc=True).isoformat(),"test_start":pd.to_datetime(arrays.target_time[test_mask].min(),utc=True).isoformat(),"test_end":pd.to_datetime(arrays.target_time[test_mask].max(),utc=True).isoformat()},"test_metrics_by_head_variable_lead":metrics,"quantiles":list(model.quantiles),"seed":seed,"epochs":epochs,"batch_size":batch_size,"learning_rate":learning_rate,"width":width,"environment":{"python":sys.version.split()[0],"torch":torch.__version__,"numpy":np.__version__,"pandas":pd.__version__,"device":"cpu"},"input_csv_name":Path(csv_path).name,"input_csv_sha256":hashlib.sha256(Path(csv_path).read_bytes()).hexdigest(),"data_provenance":sorted(frame.source.dropna().astype(str).unique().tolist()) if "source" in frame else ["user-supplied CSV; source not declared"],"data_metadata_sidecar":str(source_sidecar.name) if source_sidecar.exists() else None}
     (output_dir/"run.json").write_text(json.dumps(metadata,indent=2))
     return metadata
 

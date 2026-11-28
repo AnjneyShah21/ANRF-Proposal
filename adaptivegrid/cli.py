@@ -7,7 +7,7 @@ def main():
  s=sub.add_parser("solar-baseline"); s.add_argument("--ghi",type=float,required=True); s.add_argument("--temp",type=float,required=True); s.add_argument("--capacity-kw",type=float,required=True)
  w=sub.add_parser("wind-baseline"); w.add_argument("--speed",type=float,required=True); w.add_argument("--rated-kw",type=float,required=True)
  a=sub.add_parser("gara-demo"); a.add_argument("--uncertainty",type=float,default=.2); a.add_argument("--grid-risk",type=float,default=.1)
- t=sub.add_parser("train-csv"); t.add_argument("csv"); t.add_argument("--features",required=True); t.add_argument("--output",required=True); t.add_argument("--solar-col"); t.add_argument("--wind-col"); t.add_argument("--net-load-col"); t.add_argument("--lookback",type=int,default=16); t.add_argument("--leads",default="1"); t.add_argument("--epochs",type=int,default=20); t.add_argument("--width",type=int,default=64); t.add_argument("--threads",type=int,default=1); t.add_argument("--batch-size",type=int,default=128); t.add_argument("--quantiles",default="0.05,0.1,0.25,0.5,0.75,0.9,0.95")
+ t=sub.add_parser("train-csv"); t.add_argument("csv"); t.add_argument("--features",required=True); t.add_argument("--output",required=True); t.add_argument("--solar-col"); t.add_argument("--wind-col"); t.add_argument("--net-load-col"); t.add_argument("--lookback",type=int,default=16); t.add_argument("--leads",default="1"); t.add_argument("--epochs",type=int,default=20); t.add_argument("--width",type=int,default=64); t.add_argument("--threads",type=int,default=1); t.add_argument("--batch-size",type=int,default=128); t.add_argument("--quantiles",default="0.05,0.1,0.25,0.5,0.75,0.9,0.95"); t.add_argument("--train-end"); t.add_argument("--validation-end"); t.add_argument("--test-start"); t.add_argument("--test-end")
  q=sub.add_parser("predict-csv"); q.add_argument("csv"); q.add_argument("--model-dir",required=True)
  n=sub.add_parser("download-nasa-year"); n.add_argument("--year",type=int,required=True); n.add_argument("--latitude",type=float,default=12.9716); n.add_argument("--longitude",type=float,default=77.5946); n.add_argument("--site-id",default="bengaluru_dev"); n.add_argument("--output-dir",default="data/raw")
  d=sub.add_parser("dsm-assess"); d.add_argument("csv"); d.add_argument("--rules",required=True); d.add_argument("--output",required=True)
@@ -16,7 +16,7 @@ def main():
  x=p.parse_args()
  if x.cmd=="train-csv":
   from adaptivegrid.models.training import train_csv
-  result=train_csv(x.csv,x.output,feature_cols=[v.strip() for v in x.features.split(",")],solar_col=x.solar_col,wind_col=x.wind_col,net_load_col=x.net_load_col,lookback=x.lookback,leads=[int(v) for v in x.leads.split(",")],epochs=x.epochs,width=x.width,num_threads=x.threads,batch_size=x.batch_size,quantiles=tuple(float(v) for v in x.quantiles.split(",")))
+  result=train_csv(x.csv,x.output,feature_cols=[v.strip() for v in x.features.split(",")],solar_col=x.solar_col,wind_col=x.wind_col,net_load_col=x.net_load_col,lookback=x.lookback,leads=[int(v) for v in x.leads.split(",")],epochs=x.epochs,width=x.width,num_threads=x.threads,batch_size=x.batch_size,quantiles=tuple(float(v) for v in x.quantiles.split(",")),train_end=x.train_end,validation_end=x.validation_end,test_start=x.test_start,test_end=x.test_end)
  elif x.cmd=="predict-csv":
   from adaptivegrid.models.training import predict_latest
   result=predict_latest(x.csv,x.model_dir)
