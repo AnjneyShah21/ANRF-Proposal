@@ -2,7 +2,7 @@
 
 **AdaptiveGrid AI: An India-Specific Multimodal Weather Foundation Model with Uncertainty-Aware Renewable Energy Forecasting, Federated Edge Intelligence and Grid Integration**
 
-A research software prototype for the ANRF AISE Category B Challenge 6. It is not an ANRF-approved project, operational forecast service, grid controller, or nationally validated model. The Git repository does not bundle raw datasets or model checkpoints. Public datasets now support Bengaluru weather development and held-out India renewable-generation pilots. The CEA station pilot uses actual daily plant output and beats persistence for solar at 1/7 days and wind at 7 days, but not wind at 1 day. It has no weather inputs and is not the ANRF benchmark. There are no ANRF score-harness results, hardware readings, host integration or financial-savings evidence.
+A research software prototype for the ANRF AISE Category B Challenge 6. It is not an ANRF-approved project, operational forecast service, grid controller, or nationally validated model. The Git repository does not bundle raw datasets or model checkpoints. Public datasets support Bengaluru weather development and held-out Indian renewable-generation pilots. In the fixed 2025 CEA station pilot, the raw-data model beats persistence for solar at 1/7 days and wind at 7 days, but not wind at 1 day. A disclosed physics-based screen for impossible solar source values changes the results; both versions and per-station scores are documented. The pilot has no weather inputs and is not the ANRF benchmark. There are no ANRF score-harness results, hardware readings, host integration or financial-savings evidence.
 
 ## What works today
 

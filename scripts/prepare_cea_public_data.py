@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 from pathlib import Path
 from urllib.request import urlopen
 
@@ -80,14 +81,20 @@ def main() -> None:
         selected.setdefault(kind.lower(), []).append({"state": state, "station": name, "capacity_mw_median_through_2024": capacity_mw_median})
     for kind, state, name, group in selected_keys:
         indexed = group.set_index("date").reindex(dates.tz_localize(None))
+        indexed["generation_lag_365d"] = indexed.actual_generation.shift(365)
         site_id = f"{state.strip().lower().replace(' ', '_')}::{name.strip().lower().replace(' ', '_')}"
         for date, row in indexed.iterrows():
+            phase = 2 * math.pi * (date.day_of_year - 1) / 365.2425
             rows.append({
                 "site_id": site_id,
                 "timestamp": date.strftime("%Y-%m-%dT00:00:00Z"),
                 "technology": kind.lower(),
                 "generation_mu_day": row.actual_generation,
                 "capacity_mw": row.installed_capacity,
+                "generation_lag_365d": row.generation_lag_365d,
+                "season_sin": math.sin(phase),
+                "season_cos": math.cos(phase),
+                "year_index": (date.year - 2019) + (date.day_of_year - 1) / 365.2425,
                 "source": PROVENANCE,
             })
     panel = pd.DataFrame(rows).sort_values(["site_id", "timestamp"])
@@ -125,6 +132,31 @@ def main() -> None:
             "missing_generation_values_retained": int(subset.generation_mu_day.isna().sum()),
         })
         station_files[technology] = {"csv": str(path.relative_to(ROOT)), "rows": len(subset)}
+        qc = subset.drop(columns="technology").copy()
+        qc["generation_reported_mu_day"] = qc.generation_mu_day
+        physical_max = qc.capacity_mw * 24.0 / 1000.0
+        impossible = qc.generation_mu_day.notna() & ((qc.generation_mu_day < 0) | (qc.generation_mu_day > physical_max * 1.05))
+        qc["generation_qc_flag"] = "ok"
+        qc.loc[qc.generation_mu_day.isna(), "generation_qc_flag"] = "source_missing"
+        qc.loc[impossible, "generation_qc_flag"] = "outside_daily_energy_capacity_limit"
+        qc.loc[impossible, "generation_mu_day"] = float("nan")
+        qc["generation_lag_365d"] = qc.groupby("site_id", sort=False).generation_mu_day.shift(365)
+        qc_path = OUT / f"india_cea_{technology}_stations_physics_qc.csv"
+        test_mask = qc.timestamp.between("2025-01-01T00:00:00Z", "2025-12-31T00:00:00Z")
+        write(qc, qc_path, {
+            "source_page": "https://www.indiadataportal.com/dataset/power/resource/9eef0369-a0ed-42c5-890e-e1f2bce2f6cf",
+            "license": "Open Data Commons Attribution License (as listed by India Data Portal)",
+            "technology": technology,
+            "units": "generation MU/day; operational capacity MW",
+            "physics_screen": "flag generation < 0 or > 1.05 * capacity_MW * 24 / 1000 MU/day; 5% headroom is an analyst-chosen data-quality screen, not an ANRF/CEA rule",
+            "raw_generation_column": "generation_reported_mu_day",
+            "model_generation_column": "generation_mu_day; flagged records set missing, not deleted or imputed",
+            "flag_counts_all": qc.generation_qc_flag.value_counts().to_dict(),
+            "flag_counts_2025": qc.loc[test_mask, "generation_qc_flag"].value_counts().to_dict(),
+            "cohort_selection_cutoff": SELECTION_CUTOFF.date().isoformat(),
+            "evaluation_cutoff": EVALUATION_END.date().isoformat(),
+        })
+        station_files[technology]["physics_qc_csv"] = str(qc_path.relative_to(ROOT))
     print(json.dumps({"national_csv": str(national_path.relative_to(ROOT)), "national_rows": len(national), "station_panel_csv": str(panel_path.relative_to(ROOT)), "station_rows": len(panel), "stations": {k: len(v) for k, v in selected.items()}, "technology_files": station_files}, indent=2))
 
 

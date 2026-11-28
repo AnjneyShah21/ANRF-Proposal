@@ -20,6 +20,7 @@ class DatasetArrays:
     y: dict[str,np.ndarray]
     target_time: np.ndarray
     persistence: dict[str,np.ndarray]
+    seasonal_naive: dict[str,np.ndarray]
 
 def make_windows(frame, *, feature_cols, weather_cols, solar_col=None, wind_col=None, net_load_col=None, lookback=16, leads=(1,)):
     if list(feature_cols)!=list(weather_cols):
@@ -28,7 +29,7 @@ def make_windows(frame, *, feature_cols, weather_cols, solar_col=None, wind_col=
     targets={"weather":weather_cols}
     for head,col in (("solar",solar_col),("wind",wind_col),("net_load",net_load_col)):
         if col: targets[head]=[col]
-    xs=[]; ys={k:[] for k in targets}; baseline={k:[] for k in targets}; valid=[]
+    xs=[]; ys={k:[] for k in targets}; baseline={k:[] for k in targets}; seasonal={k:[] for k in targets}; valid=[]
     for _, group in frame.sort_values("timestamp").groupby("site_id",sort=False):
         group=group.reset_index(drop=True)
         vals=group[feature_cols].to_numpy(dtype=float)
@@ -42,13 +43,24 @@ def make_windows(frame, *, feature_cols, weather_cols, solar_col=None, wind_col=
             for head,cols in targets.items():
                 ys[head].append(tvals[np.ix_(indices,[pos[c] for c in cols])])
                 baseline[head].append(np.tile(group.loc[i,cols].to_numpy(dtype=float),(len(leads),1)))
-            valid.append(pd.Timestamp(group.loc[indices[-1],"timestamp"]).value)
+                seasonal_indices=[k-365 for k in indices]
+                seasonal_values=[]
+                for si in seasonal_indices:
+                    if si < 0:
+                        seasonal_values.append(np.full(len(cols),np.nan,dtype=float))
+                    else:
+                        seasonal_values.append(group.loc[si,cols].to_numpy(dtype=float))
+                seasonal[head].append(np.asarray(seasonal_values,dtype=float))
+            valid.append([pd.Timestamp(group.loc[j,"timestamp"]).value for j in indices])
     if not xs: raise ValueError("No complete windows; check columns, missing values, lookback and leads")
-    return DatasetArrays(np.asarray(xs,dtype=np.float32),{k:np.asarray(v,dtype=np.float32) for k,v in ys.items()},np.asarray(valid,dtype=np.int64),{k:np.asarray(v,dtype=np.float32) for k,v in baseline.items()})
+    return DatasetArrays(np.asarray(xs,dtype=np.float32),{k:np.asarray(v,dtype=np.float32) for k,v in ys.items()},np.asarray(valid,dtype=np.int64),{k:np.asarray(v,dtype=np.float32) for k,v in baseline.items()},{k:np.asarray(v,dtype=np.float32) for k,v in seasonal.items()})
 
 def _split_masks(times):
-    cut1,cut2=np.quantile(times,[.70,.85])
-    return times<=cut1,(times>cut1)&(times<=cut2),times>cut2
+    times=np.asarray(times)
+    if times.ndim==1: times=times[:,None]
+    reference=times[:,-1]
+    cut1,cut2=np.quantile(reference,[.70,.85])
+    return np.all(times<=cut1,axis=1),np.all((times>cut1)&(times<=cut2),axis=1),np.all(times>cut2,axis=1)
 
 
 def _physical_projection(head, variable_names, point, quantiles):
@@ -87,9 +99,9 @@ def train_csv(csv_path, output_dir, *, feature_cols, solar_col=None, wind_col=No
         if any(v is None for v in explicit_dates): raise ValueError("fixed date splits require train_end, validation_end, test_start and test_end")
         boundaries=[pd.to_datetime(v,utc=True).value for v in explicit_dates]
         if not boundaries[0]<boundaries[1]<boundaries[2]<=boundaries[3]: raise ValueError("fixed split dates must satisfy train_end < validation_end < test_start <= test_end")
-        train_mask=arrays.target_time<=boundaries[0]
-        val_mask=(arrays.target_time>boundaries[0])&(arrays.target_time<=boundaries[1])
-        test_mask=(arrays.target_time>=boundaries[2])&(arrays.target_time<=boundaries[3])
+        train_mask=np.all(arrays.target_time<=boundaries[0],axis=1)
+        val_mask=np.all((arrays.target_time>boundaries[0])&(arrays.target_time<=boundaries[1]),axis=1)
+        test_mask=np.all((arrays.target_time>=boundaries[2])&(arrays.target_time<=boundaries[3]),axis=1)
         split_policy={"mode":"fixed_target_time","train_end":pd.to_datetime(boundaries[0],utc=True).isoformat(),"validation_end":pd.to_datetime(boundaries[1],utc=True).isoformat(),"test_start":pd.to_datetime(boundaries[2],utc=True).isoformat(),"test_end":pd.to_datetime(boundaries[3],utc=True).isoformat()}
     else:
         train_mask,val_mask,test_mask=_split_masks(arrays.target_time)
@@ -139,7 +151,11 @@ def train_csv(csv_path, output_dir, *, feature_cols, solar_col=None, wind_col=No
                 for h,lead in enumerate(leads):
                     ytrue=truth[:,h,j]; ypred=pred[:,h,j]; ybase=base[:,h,j]; yq=q[:,h,j,:]
                     model_rmse=rmse(ytrue,ypred); baseline_rmse=rmse(ytrue,ybase)
-                    by_lead[str(lead)]={"rmse":model_rmse,"mae":mae(ytrue,ypred),"bias":bias(ytrue,ypred),"persistence_rmse":baseline_rmse,"persistence_mae":mae(ytrue,ybase),"rmse_skill_vs_persistence_percent":(100*(baseline_rmse-model_rmse)/baseline_rmse if baseline_rmse>0 else None),"pinball":{str(t):pinball(ytrue,yq[:,k],t) for k,t in enumerate(model.quantiles)},"coverage_05_95":float(np.mean((ytrue>=yq[:,0])&(ytrue<=yq[:,-1]))),"interval_width_05_95":float(np.mean(yq[:,-1]-yq[:,0])),"n":int(len(ii))}
+                    seasonal_base=arrays.seasonal_naive[name][ii,h,j]; seasonal_ok=np.isfinite(seasonal_base)
+                    seasonal_rmse=rmse(ytrue[seasonal_ok],seasonal_base[seasonal_ok]) if seasonal_ok.any() else None
+                    model_rmse_seasonal_subset=rmse(ytrue[seasonal_ok],ypred[seasonal_ok]) if seasonal_ok.any() else None
+                    seasonal_skill=(100*(seasonal_rmse-model_rmse_seasonal_subset)/seasonal_rmse if seasonal_rmse is not None and seasonal_rmse>0 else None)
+                    by_lead[str(lead)]={"rmse":model_rmse,"mae":mae(ytrue,ypred),"bias":bias(ytrue,ypred),"persistence_rmse":baseline_rmse,"persistence_mae":mae(ytrue,ybase),"rmse_skill_vs_persistence_percent":(100*(baseline_rmse-model_rmse)/baseline_rmse if baseline_rmse>0 else None),"seasonal_naive_365d_rmse":seasonal_rmse,"seasonal_naive_365d_mae":(mae(ytrue[seasonal_ok],seasonal_base[seasonal_ok]) if seasonal_ok.any() else None),"model_rmse_on_seasonal_naive_subset":model_rmse_seasonal_subset,"rmse_skill_vs_seasonal_naive_365d_percent":seasonal_skill,"seasonal_naive_n":int(seasonal_ok.sum()),"pinball":{str(t):pinball(ytrue,yq[:,k],t) for k,t in enumerate(model.quantiles)},"coverage_05_95":float(np.mean((ytrue>=yq[:,0])&(ytrue<=yq[:,-1]))),"interval_width_05_95":float(np.mean(yq[:,-1]-yq[:,0])),"n":int(len(ii))}
                 per_variable[var]={"by_lead_steps":by_lead}
             metrics[name]={"variables":per_variable,"samples":int(len(ii))}
     output_dir=Path(output_dir); output_dir.mkdir(parents=True,exist_ok=True)
@@ -147,7 +163,11 @@ def train_csv(csv_path, output_dir, *, feature_cols, solar_col=None, wind_col=No
     torch.save({"state_dict":model.state_dict(),"variables":len(feature_cols),"width":width,"horizons":len(leads),"quantiles":model.quantiles},model_path)
     checkpoint_sha256=hashlib.sha256(model_path.read_bytes()).hexdigest()
     source_sidecar=Path(csv_path).with_suffix(".metadata.json")
-    metadata={"model":"SharedWeatherModel","checkpoint":"checkpoint.pt","checkpoint_sha256":checkpoint_sha256,"feature_cols":feature_cols,"solar_col":solar_col,"wind_col":wind_col,"net_load_col":net_load_col,"lookback":lookback,"lead_steps":list(leads),"sample_interval_seconds":sample_interval_seconds,"x_mean":xmean.tolist(),"x_std":xstd.tolist(),"target_stats":ystats,"target_columns":target_columns,"split_policy":split_policy,"splits":{"train":int(train_mask.sum()),"validation":int(val_mask.sum()),"test":int(test_mask.sum())},"split_target_time_utc":{"train_end":pd.to_datetime(arrays.target_time[train_mask].max(),utc=True).isoformat(),"validation_end":pd.to_datetime(arrays.target_time[val_mask].max(),utc=True).isoformat(),"test_start":pd.to_datetime(arrays.target_time[test_mask].min(),utc=True).isoformat(),"test_end":pd.to_datetime(arrays.target_time[test_mask].max(),utc=True).isoformat()},"test_metrics_by_head_variable_lead":metrics,"quantiles":list(model.quantiles),"seed":seed,"epochs":epochs,"batch_size":batch_size,"learning_rate":learning_rate,"width":width,"environment":{"python":sys.version.split()[0],"torch":torch.__version__,"numpy":np.__version__,"pandas":pd.__version__,"device":"cpu"},"input_csv_name":Path(csv_path).name,"input_csv_sha256":hashlib.sha256(Path(csv_path).read_bytes()).hexdigest(),"data_provenance":sorted(frame.source.dropna().astype(str).unique().tolist()) if "source" in frame else ["user-supplied CSV; source not declared"],"data_metadata_sidecar":str(source_sidecar.name) if source_sidecar.exists() else None}
+    split_summary={}
+    for name,mask in (("train",train_mask),("validation",val_mask),("test",test_mask)):
+        ts=arrays.target_time[mask]
+        split_summary[name]={"target_time_start":pd.to_datetime(ts.min(),utc=True).isoformat(),"target_time_end":pd.to_datetime(ts.max(),utc=True).isoformat(),"samples":int(mask.sum())}
+    metadata={"model":"SharedWeatherModel","checkpoint":"checkpoint.pt","checkpoint_sha256":checkpoint_sha256,"feature_cols":feature_cols,"solar_col":solar_col,"wind_col":wind_col,"net_load_col":net_load_col,"lookback":lookback,"lead_steps":list(leads),"sample_interval_seconds":sample_interval_seconds,"x_mean":xmean.tolist(),"x_std":xstd.tolist(),"target_stats":ystats,"target_columns":target_columns,"split_policy":split_policy,"splits":{"train":int(train_mask.sum()),"validation":int(val_mask.sum()),"test":int(test_mask.sum())},"split_target_time_utc":split_summary,"test_metrics_by_head_variable_lead":metrics,"quantiles":list(model.quantiles),"seed":seed,"epochs":epochs,"batch_size":batch_size,"learning_rate":learning_rate,"width":width,"environment":{"python":sys.version.split()[0],"torch":torch.__version__,"numpy":np.__version__,"pandas":pd.__version__,"device":"cpu"},"input_csv_name":Path(csv_path).name,"input_csv_sha256":hashlib.sha256(Path(csv_path).read_bytes()).hexdigest(),"data_provenance":sorted(frame.source.dropna().astype(str).unique().tolist()) if "source" in frame else ["user-supplied CSV; source not declared"],"data_metadata_sidecar":str(source_sidecar.name) if source_sidecar.exists() else None}
     (output_dir/"run.json").write_text(json.dumps(metadata,indent=2))
     return metadata
 
