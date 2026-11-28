@@ -1,0 +1,11 @@
+profile: national
+geographic_domain: official_benchmark_specification_required
+spatial_resolution_km: 5
+update_minutes: 15
+max_nowcast_hours: 6
+max_short_range_hours: 48
+optional_medium_range_hours: 240
+optional_medium_range_resolution_km: 10
+quantiles: configurable_pending_official_specification
+compute: institutional_distributed
+status: target_only_not_implemented

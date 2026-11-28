@@ -1,0 +1,8 @@
+profile: regional
+regions: [Karnataka, Rajasthan, Tamil Nadu, Gujarat]
+spatial_resolution_km: null
+update_minutes: 15
+max_nowcast_hours: 6
+max_short_range_hours: 48
+quantiles: [0.05, 0.1, 0.25, 0.5, 0.75, 0.9, 0.95]
+compute: gpu-optional
