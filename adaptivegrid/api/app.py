@@ -3,6 +3,8 @@ from pydantic import BaseModel, Field
 from fastapi.staticfiles import StaticFiles
 from pathlib import Path
 import hmac, os, hashlib
+import numpy as np
+import pandas as pd
 from adaptivegrid.edge.nodes import NodeRegistry
 from adaptivegrid.decision.gara import Candidate, select_action
 from adaptivegrid.models.power import pv_power_kw
@@ -65,6 +67,75 @@ def nodes(authorization:str|None=Header(default=None)):
 
 class WindowForecast(BaseModel): features:list[list[float]]
 
+class AdaptiveWindowForecast(BaseModel):
+    features:list[list[float]]
+    head:str=Field(default="solar",pattern="^(solar|wind|net_load)$")
+    lead_steps:int=Field(default=1,ge=1)
+    uncertainty:float=Field(default=0.25,ge=0,le=1,description="User-supplied prototype risk estimate; not calibrated model uncertainty")
+    grid_risk:float=Field(default=0.25,ge=0,le=1)
+    max_latency_ms:float=Field(default=30000,ge=0)
+    memory_mb:float=Field(default=512,ge=0)
+
+@app.post("/forecast/adaptive/window")
+def adaptive_window(req:AdaptiveWindowForecast):
+    """Select and run a configured Transformer or persistence forecaster."""
+    model_dir=os.getenv("ADAPTIVEGRID_MODEL_DIR")
+    meta=None
+    if model_dir:
+        run=Path(model_dir)/"run.json"
+        if run.is_file():
+            import json
+            meta=json.loads(run.read_text())
+    features=req.features
+    try:
+        feature_array=np.asarray(features,dtype=float)
+        if feature_array.ndim!=2 or feature_array.shape[0]<1 or not np.isfinite(feature_array).all():
+            raise ValueError("features must be a non-empty finite numeric matrix")
+        if feature_array.size>4096:
+            raise ValueError("feature window is too large")
+        features=feature_array.tolist()
+        target_index=0
+        if meta:
+            if len(features)!=meta["lookback"] or any(len(row)!=len(meta["feature_cols"]) for row in features):
+                raise ValueError("feature window shape does not match configured model")
+            if req.lead_steps not in meta["lead_steps"]:
+                raise ValueError("requested lead is not supported by configured model")
+            target_columns=meta.get("target_columns",{}).get(req.head,[])
+            if not target_columns or target_columns[0] not in meta["feature_cols"]:
+                raise ValueError(f"{req.head} target must be present among input features for persistence fallback")
+            target_index=meta["feature_cols"].index(target_columns[0])
+        last=float(features[-1][target_index])
+        if not np.isfinite(last):
+            raise ValueError("latest target observation must be finite")
+    except (KeyError,TypeError,ValueError,IndexError) as e:
+        raise HTTPException(422,str(e))
+
+    # GARA's costs are explicit development-profile estimates, not device measurements.
+    checkpoint=Path(model_dir)/meta.get("checkpoint","") if meta and model_dir else None
+    checkpoint_verified=bool(checkpoint and checkpoint.is_file() and meta.get("checkpoint_sha256") and hashlib.sha256(checkpoint.read_bytes()).hexdigest()==meta["checkpoint_sha256"])
+    transformer_available=bool(meta and checkpoint_verified)
+    transformer_memory=checkpoint.stat().st_size/(1024*1024) if transformer_available else 0.0
+    candidates=[Candidate("persistence","local",0.001,5.0,0.0,min(1.0,0.05+0.90*req.uncertainty),req.grid_risk,memory_mb=1.0)]
+    if transformer_available:
+        candidates.append(Candidate("transformer","local",0.02,55.0,0.0,0.10+0.10*req.uncertainty,req.grid_risk*(1.0-0.25*req.uncertainty),memory_mb=max(1.0,transformer_memory)))
+    decision=select_action(candidates,max_latency_ms=req.max_latency_ms,memory_mb=req.memory_mb)
+    if decision.selected=="transformer":
+        try:
+            from adaptivegrid.models.training import predict_window
+            forecast=predict_window(features,model_dir)
+            head_output=forecast[req.head]
+            lead_index=meta["lead_steps"].index(req.lead_steps)
+            variable_index=meta["target_columns"][req.head].index(target_columns[0])
+            point=float(head_output["point"][lead_index][variable_index])
+            quantiles=[float(v) for v in head_output["quantiles"][lead_index][variable_index]]
+        except (KeyError,ValueError,IndexError,FileNotFoundError) as e:
+            raise HTTPException(422,str(e))
+        forecast_result={"model":"transformer","head":req.head,"lead_steps":req.lead_steps,"point":point,"quantiles":quantiles,"quantile_levels":meta["quantiles"]}
+    else:
+        forecast_result={"model":"persistence","head":req.head,"lead_steps":req.lead_steps,"point":max(0.0,last) if req.head in ("solar","wind") else last,"quantiles":None,"quantile_levels":None}
+    ran_model="transformer" if decision.selected=="transformer" else "persistence"
+    return {"selected_model":ran_model,"decision":decision.as_dict(),"forecast":forecast_result,"available_models":[c.name for c in candidates],"cost_profile":"illustrative development estimates; replace with measured device costs","risk_input":"user-supplied prototype estimate; not calibrated uncertainty"}
+
 @app.get("/models/status")
 def model_status():
     model_dir=os.getenv("ADAPTIVEGRID_MODEL_DIR")
@@ -75,7 +146,23 @@ def model_status():
     meta=json.loads(run.read_text()); checkpoint=Path(model_dir)/meta.get("checkpoint","")
     verified=bool(checkpoint.is_file() and meta.get("checkpoint_sha256") and hashlib.sha256(checkpoint.read_bytes()).hexdigest()==meta["checkpoint_sha256"])
     if not verified: return {"configured":False,"training_available":True,"status":"checkpoint_missing_or_integrity_check_failed"}
-    return {"configured":True,"status":"trained-research-checkpoint","checkpoint_verified":verified,"model_version":meta.get("checkpoint_sha256"),"model":meta.get("model"),"features":meta.get("feature_cols"),"lead_steps":meta.get("lead_steps"),"cadence_seconds":meta.get("sample_interval_seconds"),"quantiles":meta.get("quantiles"),"metrics_available":bool(meta.get("test_metrics_by_head_variable_lead")),"lookback":meta.get("lookback")}
+    return {"configured":True,"status":"trained-research-checkpoint","checkpoint_verified":verified,"model_version":meta.get("checkpoint_sha256"),"model":meta.get("model"),"features":meta.get("feature_cols"),"target_columns":meta.get("target_columns",{}),"lead_steps":meta.get("lead_steps"),"cadence_seconds":meta.get("sample_interval_seconds"),"quantiles":meta.get("quantiles"),"metrics_available":bool(meta.get("test_metrics_by_head_variable_lead")),"lookback":meta.get("lookback")}
+
+@app.get("/models/sample-window")
+def model_sample_window():
+    model_dir=os.getenv("ADAPTIVEGRID_MODEL_DIR")
+    csv_path=os.getenv("ADAPTIVEGRID_DEMO_CSV")
+    if not model_dir or not csv_path: raise HTTPException(503,"Set ADAPTIVEGRID_MODEL_DIR and ADAPTIVEGRID_DEMO_CSV for the local sample")
+    try:
+        import json
+        meta=json.loads((Path(model_dir)/"run.json").read_text())
+        frame=pd.read_csv(csv_path)
+        for site_id,group in frame.sort_values("timestamp").groupby("site_id",sort=True):
+            window=group.tail(meta["lookback"])[meta["feature_cols"]].to_numpy(dtype=float)
+            if len(window)==meta["lookback"] and np.isfinite(window).all():
+                return {"site_id":site_id,"features":window.tolist(),"feature_cols":meta["feature_cols"],"lookback":meta["lookback"]}
+        raise ValueError("No complete example feature window found")
+    except (OSError,KeyError,ValueError) as e: raise HTTPException(422,str(e))
 
 @app.post("/forecast/model/window")
 def model_window(req:WindowForecast):

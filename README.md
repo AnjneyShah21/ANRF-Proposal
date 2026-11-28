@@ -10,7 +10,7 @@ A research software prototype for the ANRF AISE Category B Challenge 6. It is no
 - CSV ingestion, an optional NASA POWER hourly point downloader for development, and source/time/units provenance.
 - Shared temporal Transformer encoder, trainable from eligible user CSVs, with weather/solar/wind/net-load heads, point and monotone quantile outputs; chronological train/validation/test metrics by variable and lead.
 - PV irradiance/temperature and turbine-curve physical baselines; energy integration with real timestamps.
-- GARA candidate selection with feasibility constraints, score trace and explicit fallback.
+- GARA adaptive forecast selection: runs either a configured Transformer checkpoint or persistence, with an explicit decision trace and persistence fallback. This is a prototype using estimated risk/resource profiles, not a calibrated operating policy.
 - Synchronous multi-client local FedAvg rounds and a resource-aware participation heuristic.
 - Microgrid/battery simulation and configurable DSM arithmetic.
 - Edge telemetry validation, trusted node registry, bearer-token remote inference, retry/fallback helper, optional TLS MQTT subscriber, and electrical power calculation.
@@ -107,14 +107,22 @@ python3 -m adaptivegrid.cli predict-csv data/raw/nasa_power_bengaluru_dev_2024.c
 
 The trainer requires regular timestamps shared across sites, uses chronological 70/15/15 train/validation/test windows, fits scalers on training data only, trains point and quantile losses, and reports per-variable/per-lead scores against persistence. It writes a checkpoint and `run.json`; both data and artifacts are ignored by Git. The sample results and their limits are documented in [the local development experiment](research/results/nasa_power_bengaluru_2024.md). It is not evidence of Challenge 6 acceptance.
 
-Configure a trained checkpoint for the API/dashboard:
+Configure the public CEA solar checkpoint for the live GARA demonstration. Rebuild the ignored local data/checkpoint first if they are not present:
 
 ```bash
-export ADAPTIVEGRID_MODEL_DIR="$PWD/artifacts/nasa-power-bengaluru-2024"
+python3 scripts/prepare_cea_public_data.py
+python3 -m adaptivegrid.cli train-csv data/processed/india_cea_solar_stations_physics_qc.csv \
+  --features generation_mu_day,capacity_mw --solar-col generation_mu_day \
+  --lookback 30 --leads 1,7 --epochs 5 --width 32 --batch-size 128 \
+  --train-end 2023-12-31 --validation-end 2024-12-31 \
+  --test-start 2025-01-01 --test-end 2025-12-31 \
+  --output artifacts/cea_solar_qc_2025
+export ADAPTIVEGRID_MODEL_DIR="$PWD/artifacts/cea_solar_qc_2025"
+export ADAPTIVEGRID_DEMO_CSV="$PWD/data/processed/india_cea_solar_stations_physics_qc.csv"
 uvicorn adaptivegrid.api.app:app --host 127.0.0.1 --port 8000
 ```
 
-Open `http://127.0.0.1:8000/dashboard/`. The dashboard runs the physics baseline and GARA policy with supplied inputs; if a checkpoint is configured, it also accepts a JSON feature window in the trained feature order. The app is intended for local development. A deployment must put the API behind TLS, restrict access, manage tokens as secrets, and complete a security review before connecting nodes. Remote requests must include the expected checkpoint SHA-256 as `model_version`; the service rejects mismatched checkpoints.
+Open `http://127.0.0.1:8000/dashboard/`. The GARA panel accepts a recent numeric feature window and selects between the configured Transformer and a persistence forecast; when no valid checkpoint is configured, only persistence is available. Selectable heads/leads and feature order are read from the checkpoint metadata. Set `ADAPTIVEGRID_DEMO_CSV` to a compatible local CSV to enable the “Load local public example” button. `POST /forecast/adaptive/window` runs the selected option and returns the decision trace. GARA's uncertainty input and local resource costs are illustrative assumptions, not learned or device-calibrated scores. The app is intended for local development. A deployment must put the API behind TLS, restrict access, manage tokens as secrets, and complete a security review before connecting nodes. Remote requests must include the expected checkpoint SHA-256 as `model_version`; the service rejects mismatched checkpoints.
 
 ## Optional gridded NetCDF ingestion
 

@@ -137,7 +137,7 @@ def test_nasa_power_downloader_guards_eval_year_and_preserves_metadata(tmp_path)
 def test_api_routes_and_packaged_dashboard_exist():
  from adaptivegrid.api.app import app
  paths={r.path for r in app.routes}
- assert {'/health','/forecast/solar','/gara/select','/nodes/heartbeat','/nodes/inference','/forecast/model/window','/models/status'}<=paths
+ assert {'/health','/forecast/solar','/gara/select','/nodes/heartbeat','/nodes/inference','/forecast/model/window','/forecast/adaptive/window','/models/status','/models/sample-window'}<=paths
  from pathlib import Path
  assert (Path(__file__).parents[1]/'adaptivegrid'/'dashboard'/'index.html').exists()
  assert '/dashboard' in paths
