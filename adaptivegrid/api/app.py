@@ -78,14 +78,22 @@ class AdaptiveWindowForecast(BaseModel):
 
 @app.post("/forecast/adaptive/window")
 def adaptive_window(req:AdaptiveWindowForecast):
-    """Select and run a configured Transformer or persistence forecaster."""
+    """Select and run among compatible, hash-verified forecasting models."""
     model_dir=os.getenv("ADAPTIVEGRID_MODEL_DIR")
+    candidate_dir=os.getenv("ADAPTIVEGRID_CANDIDATE_DIR")
     meta=None
+    candidate_meta=None
     if model_dir:
         run=Path(model_dir)/"run.json"
         if run.is_file():
             import json
             meta=json.loads(run.read_text())
+    if candidate_dir:
+        manifest=Path(candidate_dir)/"candidates.json"
+        if manifest.is_file():
+            import json
+            candidate_meta=json.loads(manifest.read_text())
+    schema=meta or candidate_meta
     features=req.features
     try:
         feature_array=np.asarray(features,dtype=float)
@@ -95,15 +103,16 @@ def adaptive_window(req:AdaptiveWindowForecast):
             raise ValueError("feature window is too large")
         features=feature_array.tolist()
         target_index=0
-        if meta:
-            if len(features)!=meta["lookback"] or any(len(row)!=len(meta["feature_cols"]) for row in features):
+        if schema:
+            if len(features)!=schema["lookback"] or any(len(row)!=len(schema["feature_cols"]) for row in features):
                 raise ValueError("feature window shape does not match configured model")
-            if req.lead_steps not in meta["lead_steps"]:
+            if req.lead_steps not in schema["lead_steps"]:
                 raise ValueError("requested lead is not supported by configured model")
-            target_columns=meta.get("target_columns",{}).get(req.head,[])
-            if not target_columns or target_columns[0] not in meta["feature_cols"]:
+            target_columns=meta.get("target_columns",{}).get(req.head,[]) if meta else []
+            target_col=target_columns[0] if target_columns else (candidate_meta.get("target_col") if candidate_meta and candidate_meta.get("head")==req.head else None)
+            if not target_col or target_col not in schema["feature_cols"]:
                 raise ValueError(f"{req.head} target must be present among input features for persistence fallback")
-            target_index=meta["feature_cols"].index(target_columns[0])
+            target_index=schema["feature_cols"].index(target_col)
         last=float(features[-1][target_index])
         if not np.isfinite(last):
             raise ValueError("latest target observation must be finite")
@@ -115,10 +124,42 @@ def adaptive_window(req:AdaptiveWindowForecast):
     checkpoint_verified=bool(checkpoint and checkpoint.is_file() and meta.get("checkpoint_sha256") and hashlib.sha256(checkpoint.read_bytes()).hexdigest()==meta["checkpoint_sha256"])
     transformer_available=bool(meta and checkpoint_verified)
     transformer_memory=checkpoint.stat().st_size/(1024*1024) if transformer_available else 0.0
-    candidates=[Candidate("persistence","local",0.001,5.0,0.0,min(1.0,0.05+0.90*req.uncertainty),req.grid_risk,memory_mb=1.0)]
+    candidate_profiles=[]
+    persistence_risk=min(1.0,0.05+0.90*req.uncertainty)
+    if candidate_meta and candidate_meta.get("head")==req.head and candidate_meta.get("target_col")==target_col and candidate_meta.get("feature_cols")==schema.get("feature_cols") and candidate_meta.get("lookback")==schema.get("lookback") and req.lead_steps in candidate_meta.get("lead_steps",[]):
+        lead_index=candidate_meta["lead_steps"].index(req.lead_steps)
+        persistence_rmse=candidate_meta.get("persistence",{}).get("validation_rmse_by_lead",[])
+        if lead_index<len(persistence_rmse):
+            persistence_risk=min(1.0,(persistence_rmse[lead_index]/max(candidate_meta["target_scale"],1e-8))+0.20*req.uncertainty)
+        candidate_costs={"lstm":(0.02,45.0),"cnn1d":(0.015,35.0),"random_forest":(0.03,25.0)}
+        for name,(energy,latency) in candidate_costs.items():
+            info=candidate_meta.get("models",{}).get(name)
+            if not info: continue
+            path=Path(candidate_dir)/info["file"]
+            if not path.is_file() or hashlib.sha256(path.read_bytes()).hexdigest()!=info.get("sha256"): continue
+            rmses=info.get("validation_rmse_by_lead",[])
+            if lead_index>=len(rmses): continue
+            risk=min(1.0,(rmses[lead_index]/max(candidate_meta["target_scale"],1e-8))+0.20*req.uncertainty)
+            candidate_profiles.append((name,energy,latency,max(1.0,path.stat().st_size/(1024*1024)),risk))
+    candidates=[Candidate("persistence","local",0.001,5.0,0.0,persistence_risk,req.grid_risk*persistence_risk,memory_mb=1.0)]
     if transformer_available:
-        candidates.append(Candidate("transformer","local",0.02,55.0,0.0,0.10+0.10*req.uncertainty,req.grid_risk*(1.0-0.25*req.uncertainty),memory_mb=max(1.0,transformer_memory)))
-    decision=select_action(candidates,max_latency_ms=req.max_latency_ms,memory_mb=req.memory_mb)
+        transformer_risk=0.10+0.10*req.uncertainty
+        validation=meta.get("validation_metrics_by_head_variable_lead",{}).get(req.head,{})
+        variable=(target_columns[0] if meta else None)
+        by_lead=validation.get("variables",{}).get(variable,{}).get("by_lead_steps",{}).get(str(req.lead_steps),{})
+        trmse=by_lead.get("rmse")
+        if trmse is not None and meta:
+            target_index_for_scale=meta["target_columns"][req.head].index(variable)
+            target_scale=meta["target_stats"][req.head]["std"][target_index_for_scale]
+            transformer_risk=min(1.0,(trmse/max(target_scale,1e-8))+0.20*req.uncertainty)
+        candidates.append(Candidate("transformer","local",0.02,55.0,0.0,transformer_risk,req.grid_risk*transformer_risk,memory_mb=max(1.0,transformer_memory)))
+    for name,energy,latency,memory,risk in candidate_profiles:
+        candidates.append(Candidate(name,"local",energy,latency,0.0,risk,req.grid_risk*risk,memory_mb=memory))
+    priority=max(req.grid_risk,req.uncertainty)
+    quality_weight=0.45+0.53*priority
+    resource_weight=0.45-0.43*priority
+    gara_weights={"energy":resource_weight/2,"latency":resource_weight/2,"communication":0.05,"error":quality_weight*0.65,"grid":quality_weight*0.35,"switch":0.05}
+    decision=select_action(candidates,weights=gara_weights,max_latency_ms=req.max_latency_ms,memory_mb=req.memory_mb)
     if decision.selected=="transformer":
         try:
             from adaptivegrid.models.training import predict_window
@@ -131,9 +172,16 @@ def adaptive_window(req:AdaptiveWindowForecast):
         except (KeyError,ValueError,IndexError,FileNotFoundError) as e:
             raise HTTPException(422,str(e))
         forecast_result={"model":"transformer","head":req.head,"lead_steps":req.lead_steps,"point":point,"quantiles":quantiles,"quantile_levels":meta["quantiles"]}
+    elif decision.selected in ("lstm","cnn1d","random_forest"):
+        try:
+            from adaptivegrid.models.candidates import predict_candidate
+            point=predict_candidate(features,candidate_dir,decision.selected,req.lead_steps)
+        except (KeyError,ValueError,FileNotFoundError) as e:
+            raise HTTPException(422,str(e))
+        forecast_result={"model":decision.selected,"head":req.head,"lead_steps":req.lead_steps,"point":point,"quantiles":None,"quantile_levels":None}
     else:
         forecast_result={"model":"persistence","head":req.head,"lead_steps":req.lead_steps,"point":max(0.0,last) if req.head in ("solar","wind") else last,"quantiles":None,"quantile_levels":None}
-    ran_model="transformer" if decision.selected=="transformer" else "persistence"
+    ran_model=decision.selected if decision.selected in {"transformer","lstm","cnn1d","random_forest"} else "persistence"
     return {"selected_model":ran_model,"decision":decision.as_dict(),"forecast":forecast_result,"available_models":[c.name for c in candidates],"cost_profile":"illustrative development estimates; replace with measured device costs","risk_input":"user-supplied prototype estimate; not calibrated uncertainty"}
 
 @app.get("/models/status")
@@ -146,7 +194,15 @@ def model_status():
     meta=json.loads(run.read_text()); checkpoint=Path(model_dir)/meta.get("checkpoint","")
     verified=bool(checkpoint.is_file() and meta.get("checkpoint_sha256") and hashlib.sha256(checkpoint.read_bytes()).hexdigest()==meta["checkpoint_sha256"])
     if not verified: return {"configured":False,"training_available":True,"status":"checkpoint_missing_or_integrity_check_failed"}
-    return {"configured":True,"status":"trained-research-checkpoint","checkpoint_verified":verified,"model_version":meta.get("checkpoint_sha256"),"model":meta.get("model"),"features":meta.get("feature_cols"),"target_columns":meta.get("target_columns",{}),"lead_steps":meta.get("lead_steps"),"cadence_seconds":meta.get("sample_interval_seconds"),"quantiles":meta.get("quantiles"),"metrics_available":bool(meta.get("test_metrics_by_head_variable_lead")),"lookback":meta.get("lookback")}
+    available=["persistence"]+(["transformer"] if verified else [])
+    candidate_dir=os.getenv("ADAPTIVEGRID_CANDIDATE_DIR")
+    if candidate_dir:
+        manifest=Path(candidate_dir)/"candidates.json"
+        if manifest.is_file():
+            candidates=json.loads(manifest.read_text())
+            if candidates.get("feature_cols")==meta.get("feature_cols") and candidates.get("lookback")==meta.get("lookback") and candidates.get("lead_steps")==meta.get("lead_steps"):
+                available.extend(name for name,info in candidates.get("models",{}).items() if (Path(candidate_dir)/info["file"]).is_file() and hashlib.sha256((Path(candidate_dir)/info["file"]).read_bytes()).hexdigest()==info.get("sha256"))
+    return {"configured":True,"status":"trained-research-checkpoint","checkpoint_verified":verified,"model_version":meta.get("checkpoint_sha256"),"model":meta.get("model"),"features":meta.get("feature_cols"),"target_columns":meta.get("target_columns",{}),"lead_steps":meta.get("lead_steps"),"cadence_seconds":meta.get("sample_interval_seconds"),"quantiles":meta.get("quantiles"),"metrics_available":bool(meta.get("test_metrics_by_head_variable_lead")),"lookback":meta.get("lookback"),"available_models":available}
 
 @app.get("/models/sample-window")
 def model_sample_window():

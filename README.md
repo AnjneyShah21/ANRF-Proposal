@@ -2,7 +2,7 @@
 
 **AdaptiveGrid AI: An India-Specific Multimodal Weather Foundation Model with Uncertainty-Aware Renewable Energy Forecasting, Federated Edge Intelligence and Grid Integration**
 
-A research software prototype for the ANRF AISE Category B Challenge 6. It is not an ANRF-approved project, operational forecast service, grid controller, or nationally validated model. The Git repository does not bundle raw datasets or model checkpoints. Public datasets support Bengaluru weather development and held-out Indian renewable-generation pilots. The fixed 2025 CEA station pilot includes Transformer and per-station ridge baselines, raw and physically screened sensitivity runs, and per-station scores. These daily output-history experiments have no weather inputs and are not the ANRF benchmark. There are no ANRF score-harness results, hardware readings, host integration or financial-savings evidence. See [the experiment report](research/results/cea_station_daily_2025_holdout.md).
+A research software prototype for the ANRF AISE Category B Challenge 6. It is not an ANRF-approved project, operational forecast service, grid controller, or nationally validated model. The Git repository does not bundle raw datasets or model checkpoints. Public datasets support Bengaluru weather development and held-out Indian renewable-generation pilots. The fixed 2025 CEA station pilot includes Transformer, LSTM, one-dimensional CNN, Random Forest and ridge baselines, plus persistence, raw/screened sensitivity runs and per-station scores. These daily output-history experiments have no weather inputs and are not the ANRF benchmark. There are no ANRF score-harness results, hardware readings, host integration or financial-savings evidence. See the [CEA pilot](research/results/cea_station_daily_2025_holdout.md) and [GARA candidate comparison](research/results/gara_model_candidates_2025.md).
 
 ## What works today
 
@@ -10,7 +10,7 @@ A research software prototype for the ANRF AISE Category B Challenge 6. It is no
 - CSV ingestion, an optional NASA POWER hourly point downloader for development, and source/time/units provenance.
 - Shared temporal Transformer encoder, trainable from eligible user CSVs, with weather/solar/wind/net-load heads, point and monotone quantile outputs; chronological train/validation/test metrics by variable and lead.
 - PV irradiance/temperature and turbine-curve physical baselines; energy integration with real timestamps.
-- GARA adaptive forecast selection: runs either a configured Transformer checkpoint or persistence, with an explicit decision trace and persistence fallback. This is a prototype using estimated risk/resource profiles, not a calibrated operating policy.
+- GARA adaptive forecast selection: considers any compatible, trained Transformer, LSTM, 1D CNN and Random Forest artifact, plus persistence. It checks feature/lead compatibility and hashes, uses 2024 validation scores, and returns its decision trace. Resource cost profiles are estimates, not device measurements, so GARA remains a research demo rather than an operating policy.
 - Synchronous multi-client local FedAvg rounds and a resource-aware participation heuristic.
 - Microgrid/battery simulation and configurable DSM arithmetic.
 - Edge telemetry validation, trusted node registry, bearer-token remote inference, retry/fallback helper, optional TLS MQTT subscriber, and electrical power calculation.
@@ -29,6 +29,8 @@ source .venv/bin/activate
 python -m pip install -e '.[test]'
 python -m pytest
 ```
+
+Install Random Forest support for the GARA model comparison with `python -m pip install -e '.[classical]'`.
 
 Run a physical PV baseline (these are calculation inputs, not observed data):
 
@@ -118,11 +120,17 @@ python3 -m adaptivegrid.cli train-csv data/processed/india_cea_solar_stations_ph
   --test-start 2025-01-01 --test-end 2025-12-31 \
   --output artifacts/cea_solar_qc_2025
 export ADAPTIVEGRID_MODEL_DIR="$PWD/artifacts/cea_solar_qc_2025"
+python -m pip install -e '.[classical]'
+python3 scripts/train_candidate_models.py data/processed/india_cea_solar_stations_physics_qc.csv \
+  --features generation_mu_day,capacity_mw --target generation_mu_day \
+  --head solar --lookback 30 --leads 1,7 --epochs 5 --width 32 \
+  --batch-size 128 --trees 100 --output artifacts/cea_solar_candidates_2025
+export ADAPTIVEGRID_CANDIDATE_DIR="$PWD/artifacts/cea_solar_candidates_2025"
 export ADAPTIVEGRID_DEMO_CSV="$PWD/data/processed/india_cea_solar_stations_physics_qc.csv"
 uvicorn adaptivegrid.api.app:app --host 127.0.0.1 --port 8000
 ```
 
-Open `http://127.0.0.1:8000/dashboard/`. The GARA panel accepts a recent numeric feature window and selects between the configured Transformer and a persistence forecast; when no valid checkpoint is configured, only persistence is available. Selectable heads/leads and feature order are read from the checkpoint metadata. Set `ADAPTIVEGRID_DEMO_CSV` to a compatible local CSV to enable the “Load local public example” button. `POST /forecast/adaptive/window` runs the selected option and returns the decision trace. GARA's uncertainty input and local resource costs are illustrative assumptions, not learned or device-calibrated scores. The app is intended for local development. A deployment must put the API behind TLS, restrict access, manage tokens as secrets, and complete a security review before connecting nodes. Remote requests must include the expected checkpoint SHA-256 as `model_version`; the service rejects mismatched checkpoints.
+Open `http://127.0.0.1:8000/dashboard/`. The GARA panel accepts a recent numeric feature window and selects among compatible trained models plus persistence. It only offers models whose input features, lookback, target and lead match the request; when alternative artifacts are absent or invalid, it uses whichever verified candidates remain. The “Load local public example” button fills a window from `ADAPTIVEGRID_DEMO_CSV`. `POST /forecast/adaptive/window` runs the selected model and returns the decision trace. GARA reads model error estimates from 2024 validation scores; its uncertainty input and local compute costs are still prototype assumptions, not calibrated estimates. The current solar candidate results and split protocol are documented in [the comparison report](research/results/gara_model_candidates_2025.md). The app is intended for local development. A deployment must put the API behind TLS, restrict access, manage tokens as secrets, and complete a security review before connecting nodes. Remote requests must include the expected checkpoint SHA-256 as `model_version`; the service rejects mismatched checkpoints.
 
 ## Optional gridded NetCDF ingestion
 

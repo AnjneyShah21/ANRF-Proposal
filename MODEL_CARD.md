@@ -9,3 +9,7 @@
 - **Known limitations:** No spatial grid encoder, satellite imagery encoder, terrain embedding, physical loss, calibration, data loader for official formats, or domain validation. A quantile head being ordered does not establish empirical calibration.
 - **Evaluation:** One local single-site hourly experiment is reported for transparency, including mixed outcomes versus persistence. Full evaluation needs frozen temporal splits, issue-time controls, per-variable/location/lead/season metrics and untouched held-out locations. Quantile coverage is reported but calibration is not established.
 - **Ethics/safety:** Forecasts are advisory research outputs. Human operators and validated engineering systems remain responsible for decisions.
+
+## GARA candidate forecasters
+
+GARA can compare compatible local artifacts for the shared Transformer, LSTM, 1D CNN and Random Forest, plus persistence. The LSTM/CNN/Random Forest are compact reference models trained by `scripts/train_candidate_models.py` on fixed chronological splits; the API verifies artifact hashes and feature/lookback/target/lead compatibility before offering a candidate. Their current public-data solar comparison uses daily output history and is documented in `research/results/gara_model_candidates_2025.md`. The candidate set is not a pretrained model bundle, and model selection does not establish operational reliability. Risk inputs and compute-cost profiles require calibration and hardware measurement.

@@ -158,6 +158,27 @@ def train_csv(csv_path, output_dir, *, feature_cols, solar_col=None, wind_col=No
                     by_lead[str(lead)]={"rmse":model_rmse,"mae":mae(ytrue,ypred),"bias":bias(ytrue,ypred),"persistence_rmse":baseline_rmse,"persistence_mae":mae(ytrue,ybase),"rmse_skill_vs_persistence_percent":(100*(baseline_rmse-model_rmse)/baseline_rmse if baseline_rmse>0 else None),"seasonal_naive_365d_rmse":seasonal_rmse,"seasonal_naive_365d_mae":(mae(ytrue[seasonal_ok],seasonal_base[seasonal_ok]) if seasonal_ok.any() else None),"model_rmse_on_seasonal_naive_subset":model_rmse_seasonal_subset,"rmse_skill_vs_seasonal_naive_365d_percent":seasonal_skill,"seasonal_naive_n":int(seasonal_ok.sum()),"pinball":{str(t):pinball(ytrue,yq[:,k],t) for k,t in enumerate(model.quantiles)},"coverage_05_95":float(np.mean((ytrue>=yq[:,0])&(ytrue<=yq[:,-1]))),"interval_width_05_95":float(np.mean(yq[:,-1]-yq[:,0])),"n":int(len(ii))}
                 per_variable[var]={"by_lead_steps":by_lead}
             metrics[name]={"variables":per_variable,"samples":int(len(ii))}
+    validation_metrics={}
+    with torch.no_grad():
+        vi=np.flatnonzero(val_mask)
+        validation_output=model(torch.from_numpy(x[vi]))
+        target_columns_for_validation={"weather":list(feature_cols)}
+        for head,col in (("solar",solar_col),("wind",wind_col),("net_load",net_load_col)):
+            if col: target_columns_for_validation[head]=[col]
+        for name,y in arrays.y.items():
+            mu=np.asarray(ystats[name]["mean"]); sd=np.asarray(ystats[name]["std"])
+            val_pred=validation_output[name]["point"].numpy()*sd+mu
+            val_truth=y[vi]
+            val_base=arrays.persistence[name][vi]
+            val_pred,_=_physical_projection(name,target_columns_for_validation[name],val_pred,validation_output[name]["quantiles"].numpy()*sd[None,None,:,None]+mu[None,None,:,None])
+            if name in ("solar","wind"): val_base=np.maximum(val_base,0.0)
+            variables={}
+            for j,var in enumerate(target_columns_for_validation[name]):
+                by_lead={}
+                for h,lead in enumerate(leads):
+                    by_lead[str(lead)]={"rmse":rmse(val_truth[:,h,j],val_pred[:,h,j]),"persistence_rmse":rmse(val_truth[:,h,j],val_base[:,h,j]),"n":int(len(vi))}
+                variables[var]={"by_lead_steps":by_lead}
+            validation_metrics[name]={"variables":variables,"samples":int(len(vi))}
     output_dir=Path(output_dir); output_dir.mkdir(parents=True,exist_ok=True)
     model_path=output_dir/"checkpoint.pt"
     torch.save({"state_dict":model.state_dict(),"variables":len(feature_cols),"width":width,"horizons":len(leads),"quantiles":model.quantiles},model_path)
@@ -167,7 +188,7 @@ def train_csv(csv_path, output_dir, *, feature_cols, solar_col=None, wind_col=No
     for name,mask in (("train",train_mask),("validation",val_mask),("test",test_mask)):
         ts=arrays.target_time[mask]
         split_summary[name]={"target_time_start":pd.to_datetime(ts.min(),utc=True).isoformat(),"target_time_end":pd.to_datetime(ts.max(),utc=True).isoformat(),"samples":int(mask.sum())}
-    metadata={"model":"SharedWeatherModel","checkpoint":"checkpoint.pt","checkpoint_sha256":checkpoint_sha256,"feature_cols":feature_cols,"solar_col":solar_col,"wind_col":wind_col,"net_load_col":net_load_col,"lookback":lookback,"lead_steps":list(leads),"sample_interval_seconds":sample_interval_seconds,"x_mean":xmean.tolist(),"x_std":xstd.tolist(),"target_stats":ystats,"target_columns":target_columns,"split_policy":split_policy,"splits":{"train":int(train_mask.sum()),"validation":int(val_mask.sum()),"test":int(test_mask.sum())},"split_target_time_utc":split_summary,"test_metrics_by_head_variable_lead":metrics,"quantiles":list(model.quantiles),"seed":seed,"epochs":epochs,"batch_size":batch_size,"learning_rate":learning_rate,"width":width,"environment":{"python":sys.version.split()[0],"torch":torch.__version__,"numpy":np.__version__,"pandas":pd.__version__,"device":"cpu"},"input_csv_name":Path(csv_path).name,"input_csv_sha256":hashlib.sha256(Path(csv_path).read_bytes()).hexdigest(),"data_provenance":sorted(frame.source.dropna().astype(str).unique().tolist()) if "source" in frame else ["user-supplied CSV; source not declared"],"data_metadata_sidecar":str(source_sidecar.name) if source_sidecar.exists() else None}
+    metadata={"model":"SharedWeatherModel","checkpoint":"checkpoint.pt","checkpoint_sha256":checkpoint_sha256,"feature_cols":feature_cols,"solar_col":solar_col,"wind_col":wind_col,"net_load_col":net_load_col,"lookback":lookback,"lead_steps":list(leads),"sample_interval_seconds":sample_interval_seconds,"x_mean":xmean.tolist(),"x_std":xstd.tolist(),"target_stats":ystats,"target_columns":target_columns,"split_policy":split_policy,"splits":{"train":int(train_mask.sum()),"validation":int(val_mask.sum()),"test":int(test_mask.sum())},"split_target_time_utc":split_summary,"validation_metrics_by_head_variable_lead":validation_metrics,"test_metrics_by_head_variable_lead":metrics,"quantiles":list(model.quantiles),"seed":seed,"epochs":epochs,"batch_size":batch_size,"learning_rate":learning_rate,"width":width,"environment":{"python":sys.version.split()[0],"torch":torch.__version__,"numpy":np.__version__,"pandas":pd.__version__,"device":"cpu"},"input_csv_name":Path(csv_path).name,"input_csv_sha256":hashlib.sha256(Path(csv_path).read_bytes()).hexdigest(),"data_provenance":sorted(frame.source.dropna().astype(str).unique().tolist()) if "source" in frame else ["user-supplied CSV; source not declared"],"data_metadata_sidecar":str(source_sidecar.name) if source_sidecar.exists() else None}
     (output_dir/"run.json").write_text(json.dumps(metadata,indent=2))
     return metadata
 
