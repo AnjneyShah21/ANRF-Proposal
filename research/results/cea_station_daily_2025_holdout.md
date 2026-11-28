@@ -68,6 +68,30 @@ Checkpoint SHA-256 (raw solar, raw wind, screened solar, screened wind): `4e2870
 
 Per-station summaries can be recreated with `scripts/evaluate_station_model_by_site.py`, passing the matching CSV, run directory, `--head solar|wind`, and output path.
 
+## Independent per-station ridge baseline
+
+To check whether the result depends on the shared Transformer architecture, a small NumPy ridge-regression baseline was added. It fits one model per station and forecast lead. Features are generation at issue time and selected prior lags (1, 6, 13, 29 and 365 days), installed capacity known at issue time, and target-date calendar terms (annual sine/cosine and year). It selects regularization strength only on 2024 validation targets, fits only through 2023, and scores 2025 targets. It does not use weather. The script uses sparse lags, so its valid sample set differs from the Transformer’s complete 30-day windows; do not compare these RMSEs directly as an architecture head-to-head.
+
+| Technology | Lead | Pooled ridge RMSE | Persistence RMSE | Skill vs persistence | 365-day RMSE | Skill vs 365-day | Stations beating persistence |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Solar | 1 day | 0.2493 | 0.2637 | +5.46% | 0.6697 | +62.77% | 7/10 |
+| Solar | 7 days | 0.3358 | 0.3885 | +13.58% | 0.6733 | +50.13% | 9/10 |
+| Wind | 1 day | 0.7369 | 0.7844 | +6.06% | 1.4558 | +49.38% | 5/5 |
+| Wind | 7 days | 1.1975 | 1.5383 | +22.15% | 1.4550 | +17.70% | 5/5 |
+
+RMSE remains MU/day. These results are useful as a simple, site-specific development baseline, not as evidence for ANRF benchmark success. They are based on one fixed year and modest station counts, and the physics-screened solar observations have known source anomalies. Per-station scores are in [solar](cea_ridge_solar_qc_per_station_2025.csv) and [wind](cea_ridge_wind_qc_per_station_2025.csv) CSVs.
+
+Reproduce the baseline after preparing the public CEA data:
+
+```bash
+python3 scripts/evaluate_site_ridge_baseline.py \
+  data/processed/india_cea_solar_stations_physics_qc.csv \
+  --output research/results/cea_ridge_solar_qc_per_station_2025.csv
+python3 scripts/evaluate_site_ridge_baseline.py \
+  data/processed/india_cea_wind_stations_physics_qc.csv \
+  --output research/results/cea_ridge_wind_qc_per_station_2025.csv
+```
+
 ## Limits
 
 These CEA-derived labels are daily, cover a selected ISGS subset, and have no matched weather or issued forecast. The models forecast recent generation patterns; they do not show weather-based renewable forecasting skill. This does not meet the Annexure's 5 km/15-minute weather-domain targets, and it does not compare against IFS or climatology. The official ANRF benchmark and its absolute thresholds remain separate. This pilot does show that public Indian plant-level daily labels are available and can support reproducible held-out studies without private site access.
