@@ -27,3 +27,16 @@ Compute net load as demand less renewable output; simulate battery efficiencies 
 ## Reproducibility manifest
 
 For each experiment archive source revision, code hash, Python/dependency lock, dataset version/checksums, split IDs, config, seeds, hardware, training logs, checkpoint hash, scoring version and output files. Exclude sensitive data and large checkpoints from Git; use approved artifact storage.
+
+## Engineering boundaries in the current prototype
+
+The current GARA function normalizes nonnegative cost fields against the largest feasible candidate value per field and applies configurable weights. It makes one stateless choice per request; it does not yet implement hysteresis, dwell-time/cooldown, model-switching cost calibration, workload queuing, or automatic dispatch into the selected local/remote model. The dashboard uses user-entered estimates. Do not interpret it as a field policy until measured hardware/network features and a frozen decision policy are connected.
+
+The node API uses bearer-token authentication and exact checkpoint SHA-256 matching. TLS is expected from a controlled reverse proxy/service mesh; the prototype API process does not provide mTLS, token rotation, rate limiting, audit retention, durable queues or a complete site identity system. Keep it on loopback/trusted networks until those controls exist.
+
+The local FL trainer clones and aggregates compatible PyTorch models in one process. The client selector uses advertised energy/CPU/RAM/connectivity values as heuristics; it does not independently measure energy and does not move private data through a network protocol. No differential privacy, secure aggregation or formal privacy claim is implemented.
+
+The DSM calculator encodes only the caller-configured `whole_deviation_rate` formula. It rejects unsupported methods and unverified rulesets rather than selecting a tariff. A ruleset flag is an operator attestation, not legal validation by this software. A regulator/domain reviewer must verify the order and calculation before real financial interpretation.
+
+
+For user-supplied NetCDF analysis grids, the optional xarray adapter inspects named coordinates/units and extracts a nearest native grid cell; it does not regrid. GRIB forecast issue/valid times and multi-dimensional ensemble/pressure levels require an explicit adapter and benchmark-specific validation.

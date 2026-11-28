@@ -69,6 +69,8 @@ Freeze checkpoint/config/preprocessing/code hash. Evaluate every official variab
 
 Ablations: shared vs separate heads; modality masking; physics baseline vs residual learner; calibration; GARA risk/resource inputs and each cost term; local vs remote; FL client schedule/aggregation; site personalization. Repeat seeds and report uncertainty/confidence intervals.
 
+**Preliminary software experiment (not an ANRF result):** A compact shared temporal model was trained and evaluated on a single Bengaluru NASA POWER hourly point series for 2024. It beat persistence for several 6-hour weather-variable forecasts but not consistently at 1-hour or 24-hour leads. It used hourly parameter-dependent native resolution and no plant generation. Because the NASA series was retrieved in 2026 and its availability before the Annexure cutoff has not been established, the run is not claimed to be eligible preliminary benchmark evidence. Full variable/lead metrics, split times, hash and reproduction steps are in [`research/results/nasa_power_bengaluru_2024.md`](../results/nasa_power_bengaluru_2024.md). It supports pipeline execution only; it establishes neither national transfer nor calibrated uncertainty.
+
 ## 14. Three-year work packages and roadmap (subject to call rules)
 
 - **WP1, months 1–6:** Consortium/data governance; official specification mapping; baseline ingestion/evaluation; TRL 3 prototype review.

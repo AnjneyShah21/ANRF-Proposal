@@ -8,3 +8,7 @@ def interval_coverage(y,lower,upper): return float(np.mean((np.asarray(y)>=lower
 def skill_improvement(baseline_rmse, model_rmse):
     if baseline_rmse<=0: raise ValueError("baseline RMSE must be positive")
     return 100*(baseline_rmse-model_rmse)/baseline_rmse
+
+def bias(y,pred):
+    """Mean forecast error (prediction minus observation) in the target's units."""
+    return float(np.mean(np.asarray(pred)-np.asarray(y)))

@@ -16,3 +16,7 @@ checkpoints/
 *.grib
 *.zarr/
 .DS_Store
+firmware/esp32/secrets.h
+*.egg-info/
+build/
+dist/

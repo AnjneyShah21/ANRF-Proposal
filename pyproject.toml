@@ -6,12 +6,16 @@ build-backend = "setuptools.build_meta"
 name = "adaptivegrid-ai"
 version = "0.1.0"
 description = "Reproducible research prototype for India-specific renewable forecasting and grid integration"
+license = "LicenseRef-ANRF-Open-License"
+license-files = ["LICENSE"]
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = ["numpy>=1.26", "pandas>=2.0", "torch>=2.2", "fastapi>=0.110", "uvicorn[standard]>=0.27", "pydantic>=2.6"]
 
 [project.optional-dependencies]
 test = ["pytest>=8"]
+mqtt = ["paho-mqtt>=2.1"]
+weather = ["xarray>=2024.3", "netCDF4>=1.6"]
 
 [project.scripts]
 adaptivegrid = "adaptivegrid.cli:main"
@@ -21,3 +25,6 @@ include = ["adaptivegrid*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+[tool.setuptools.package-data]
+adaptivegrid = ["dashboard/*.html", "dashboard/*.css", "dashboard/*.js"]

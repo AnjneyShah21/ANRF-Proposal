@@ -1,51 +1,53 @@
 # Implementation status
 
-Updated 2026-11-28. This repository is a local proof-of-concept codebase. It does not contain observed weather or generation records, trained checkpoint weights, an official benchmark run, field hardware readings, partner commitments or government/grid integration.
+Updated 2026-11-28. The software prototype now includes a working local dashboard, train/infer/evaluate path, optional development data fetch, grid/financial simulations and network/FL components. It remains a research prototype and does not meet the national-scale ANRF Challenge 6 acceptance criteria. No ANRF approval, host, consortium, field deployment or funding is claimed. The prior AdaptiveML URL returned “Repository not found” during inspection; no code was copied or modified there. The local NASA POWER fetch and small checkpoint are git-ignored; only code and the result report are committed.
 
-## Implemented in this workspace
+A real NASA POWER Bengaluru hourly dataset and trained small checkpoint were used for the development experiment documented at [`research/results/nasa_power_bengaluru_2024.md`](research/results/nasa_power_bengaluru_2024.md). The CSV, sidecar and checkpoint are excluded from Git under `data/raw/` and `artifacts/`. This is an hourly single-point experiment, not an official ANRF dataset or benchmark; the small test-set model beats persistence for some variable/lead pairs and loses for others. No official performance success is claimed.
 
-- Installable Python package; FastAPI research service and CLI.
-- Strict CSV observation ingestion requiring timestamp and site ID; preserves provenance and rejects invalid/duplicate timestamps rather than silently filling data.
-- Compact trainable shared multimodal temporal Transformer with missingness channels and weather, solar, wind and net-load point/monotone quantile heads. This is an architecture scaffold, not a pretrained foundation model.
-- Solar PV temperature/irradiance physical baseline; cubic wind turbine curve; timestamp-based trapezoidal energy integration.
-- RMSE, MAE, pinball, coverage and baseline improvement helpers.
-- Constrained GARA candidate scoring, feasibility checks, structured rationale and explicit cached fallback.
-- Weighted FedAvg for shape-compatible tensor states.
-- Simulated microgrid balance and battery constraints; generic DSM arithmetic requires caller-supplied regulation bands/rates and effective date.
-- Edge telemetry schema validation and voltage × current; local weather features from physical readings.
-- ESP32 MQTT firmware example, wiring/calibration instructions; intentionally no mains-grid connection.
-- API endpoints for health, solar physical baseline, telemetry validation and GARA.
-- Requirements traceability, proposal, methodology, model/data cards, local/regional/national configs, tests and Docker Compose.
+## Implemented and exercised
 
-## Not implemented or not evidenced
+- Python package, CLI, FastAPI endpoints and responsive local dashboard. Dashboard calls live API for solar physical baseline and GARA; it accepts a recent feature window when a trained checkpoint is configured.
+- Optional NASA POWER hourly point downloader with provenance/units/coordinate sidecar, `-999` missing-value handling, UTC timestamps, retry/timeout behavior and a hard 2024 date ceiling. Optional xarray NetCDF inspection and nearest-gridpoint extraction records variable units/coordinates without interpolation or imputation. NASA POWER is explicitly development-only and has parameter-dependent native spatial resolution.
+- Leakage-conscious CSV training: regular-cadence validation, chronological 70/15/15 train/validation/test partition by future target time, training-only feature/target normalization, shared multitask model, MSE + quantile pinball training, point and 0.05–0.95 quantile outputs, per-variable/per-lead RMSE/MAE/persistence skill/coverage/interval width, checkpoint and manifest.
+- CSV inference returns issue time and expected valid time; solar/wind outputs are clamped nonnegative. Power, wind turbine curve, energy integration and forecast metric utilities.
+- GARA feasibility filters, per-candidate cost normalization, structured selection/fallback, API decision endpoint and dashboard controls. It is stateless, uses supplied costs, and is not yet connected to telemetry/model switching or a true cached forecast.
+- Trusted node heartbeat registry, stale-node filtering, token-authenticated remote inference endpoint, bounded request size, request ID response check, retry helper and local-fallback helper. Remote service requires `ADAPTIVEGRID_NODE_TOKEN` and a trained `ADAPTIVEGRID_MODEL_DIR`.
+- Optional Paho MQTT subscriber requiring TLS CA, broker credentials, input validation, stale message checks and bounded duplicate suppression. Client code is implemented; no broker/hardware was available for integration testing.
+- Synchronous multi-client local FedAvg round runner and resource/forecast-queue-aware participant selector. This verifies compatible clients in one process; it is not a complete cross-site federated deployment.
+- Microgrid battery balance simulator; config-driven DSM assessment that requires caller-verified, effective-dated, source-linked rules and produces per-interval/site/season files plus a separate-penalty/revenue SVG. There are no default tariff values, and there is no legal review or actual site assessment.
+- ESP32 firmware sample and wiring/calibration guidance. Firmware is not compiled or run on a physical device; no mains/public-grid connections are supported.
+- ANRF traceability, proposal, methodology, cards, configs, CI and tests.
 
-| Requirement | Missing evidence | Continuation resources |
+## Automated verification
+
+- `python3 -m pytest -q`: **20 passed**. Tests cover time parsing, physical baselines/energy, quantile order, train/predict using a labeled synthetic unit fixture, GARA constraints, local FedAvg and participant selection, node registry, telemetry validation, NASA downloader parsing/evaluation-year guard, configured DSM output and API route/static dashboard presence.
+- A real NASA POWER 2024 development run trained and emitted per-variable/per-lead scores, quantile metrics and a local checkpoint; detailed results are in `research/results/nasa_power_bengaluru_2024.md`. The run used a single point, 2024 only, 3 epochs and a persistence comparator. It is not an ANRF score or plant-power result.
+- FastAPI was run under Uvicorn with the local checkpoint: `/health`, dashboard HTML/JS, `/models/status`, model-window forecast, authenticated heartbeat/list/inference succeeded; an unauthenticated `/nodes` request returned 401. Checkpoint-version matching was verified: mismatch returned 409, matching remote inference succeeded, unauthenticated node listing returned 401.
+- MQTT broker, ESP32, Docker image, institutional GPU, an external node, cross-process FL, official score harness and live grid host have not been tested.
+
+## Still requires external data, people, or field resources
+
+| Area | Missing | What is needed |
 |---|---|---|
-| Official data ingest (ERA5/Land, 100 stations, Meteosat-9 IODC, IMERG Final V07, IFS) | No benchmark asset, credentials/terms, or confirmed reference mapping present | Obtain official benchmark package, dataset access and licensing; implement xarray/NetCDF/GRIB adapters and checksums |
-| Trained India weather foundation model / resolution targets | No large-scale pretraining, multi-region data or independent ≤5 km reference validation | Institutional GPU-as-a-Service/HPC; domain experts; benchmark geography; months of training and validation |
-| Quarter-hourly nowcast / 48h leads and deployment cadence | Temporal model is configurable but not yet connected to operational feeds | Satellite/station streams, issue-time data contracts, latency targets and prospective replay |
-| Real observed solar/wind/net-load outputs and calibrated forecasts | Physics functions and model architecture only; no site observations or model fitting | Authorized site data, inverter/turbine metadata, calibration data, train/validation/test splits |
-| Hardware measurements and MQTT broker integration | Firmware sample only; no connected ESP32 or calibrated devices | ESP32, PV panel, rated sensors, isolated low-voltage rig, Mosquitto, credentials/TLS and lab calibration |
-| Remote inference/offloading service and secure node registry | GARA scores abstract candidates; no RPC, auth, encryption, queue or node heartbeat | Trusted nodes, identity/PKI, network tests and service deployment |
-| Production Federated Learning rounds/resource scheduling | FedAvg primitive only; no client protocol, training loop, secure aggregation or privacy guarantees | Separate site clients, compatible data/model, orchestration, transport security and measured non-IID experiments |
-| Dashboard | No frontend | Product/UI work and an agreed API-driven operator workflow |
-| Official DSM and financial graph | Generic configured calculation only | Applicable CERC/SERC orders, site jurisdiction, effective dates, schedules and verified actual settlement data |
-| Official benchmark / 10% thresholds / 12-month prospective evaluation | No official files/checkpoint/host | ANRF benchmark specification, 2025 reference data, IFS/climatology and year-long prospective host feed |
-| Grid/host integration and TRL 6–7 | No authorized host/site, security approval, acceptance or sustained field run | Consortium and written host authorization, safety review, operational acceptance and 30/90 day tests |
-| SBOM / final licensing | Dependency inventory is in `pyproject.toml`; no generated SBOM, contributor identities, model/data licenses | Generate SBOM at release; confirm upstream terms and apply ANRF Open License once terms/contributor info are verified |
-| GitHub publication | Push auth/repository setup not verified | Ensure target repository permissions/auth, then execute commands at README section “Publish” |
+| ANRF reference data and benchmark | ERA5/ERA5-Land, 100 station observations, Meteosat-9 IODC, IMERG Final V07, IFS/climatology, exact benchmark schedules/specification and absolute RMSE limits | Authorized ANRF benchmark package/access; keep 2025 set strictly evaluation-only |
+| India-specific multimodal weather foundation model | Current compact temporal encoder has no spatial grids, satellite imagery, graph/station fusion, neural operator or national training | Official multimodal data, India domain specification, meteorology collaborators, GPU-as-a-Service/institutional compute and independent references |
+| Solar/wind generation, rooftop/net load | No calibrated site inverter/turbine/load records or site metadata; local public development source has no measured plant output | Authorized QCA/operator/distribution site data and installation/turbine characteristics |
+| Hardware | No physical ESP32 sensors, calibration certificate, PV rig, battery or host edge gateway | Lab equipment and a human operator to wire/calibrate safely; hardware test procedure |
+| MQTT/offloading | No TLS broker or external node. App server itself is not an mTLS termination layer; remote service must be deployed behind TLS/restricted networking. | Broker hostname, TLS CA/certs and credentials; trusted node identities and security review |
+| Federated learning | Round runner is in-process only, no federated network orchestration, secure aggregation, DP or poisoning defense | Separate authorized clients, secure transport/orchestration and privacy/security design |
+| DSM | Generic config formula is supported, but no CERC/SERC rules have been entered or verified; rates/formula can be jurisdiction-specific | Site jurisdiction, applicable order/amendments/effective date, settlement data/schedules, tariff assumptions and legal/regulatory review |
+| ANRF host/readiness | No REMC/SLDC/QCA/utility host, schema acceptance, 30-day readiness test, prospective year, 90-day stage 3 demonstration or operator acceptance | Authorized host/consortium and test data; institutional/operational approvals |
+| Proposal consortium | No PI/Co-PI, eligible lead institution or translational partner is named | Human-confirmed qualified investigators and partner commitments; none are invented |
+| Release | Official ANRF Open License is applied to project-authored files; no generated SBOM, verified complete upstream/data/model license inventory or release review | Resolve/lock dependencies, generate a complete SBOM, confirm contributor attribution and review data/model/firmware library terms |
 
-## Verification
+## Exact continuation sequence
 
-The test suite is intentionally small and uses explicitly synthetic unit fixtures only; no synthetic weather outputs are presented as scientific results. Run `python -m pytest`. The current local environment has Python 3.14, NumPy, Pandas, PyTorch, FastAPI and pytest installed. MQTT broker/client is not installed or exercised here.
+1. Place ANRF-provided benchmark files/specification in authorized storage and supply their variable/coordinate/issue-time contract; do not put restricted files in Git.
+2. Apply the NetCDF reader to official supplied files, add GRIB/Zarr/issue-valid-time support as required, and build the official scoring harness; validate splits/cutoff with the benchmark owner.
+3. Build gridded/satellite/station encoders and train progressive local → regional → national profiles on authorized compute; validate real resolution instead of interpolating coarse fields.
+4. Get authorized plant/load histories and calibrate weather-to-power adapters; keep fixed-checkpoint scoring isolated from calibration/adaptive-policy experiments.
+5. Connect calibrated lab sensors and TLS MQTT broker, test an actual remote node, then run cross-process FL clients; measure end-to-end latency, compute/network energy, dropout and privacy properties.
+6. Have the relevant regulator/source and host validate DSM configuration; generate site reports only when real schedules/actuals exist.
+7. Complete prospective and host stage tests with the same fixed checkpoint, then publish only eligible code/weights/data and a release SBOM.
 
-## Next actions for institutional-scale compliance
-
-1. Download and version the official benchmark specification and provided assets; resolve exact variable metadata and thresholds.
-2. Complete data cards and license review; build leakage-safe regional data pipeline.
-3. Fit and compare persistence/climatology/IFS references and the shared model on permitted development data; save seed, code/config hash and scoring artifacts.
-4. Validate resolution and calibration against independent observations across Indian climate zones.
-5. Connect lab hardware and broker, then add authenticated remote inference and federated client orchestration.
-6. Verify applicable DSM orders and validate the economic evaluator against sample calculations.
-7. Form a qualified consortium and secure authorized host participation; conduct prospective and operational tests before claiming TRL advancement.
-8. Publish only eligible code, weights, datasets and model cards with approved license and SBOM.
+No signup is needed for the NASA POWER development downloader. The blocking external input is the official ANRF dataset/specification package (or authorized portal access), actual renewable-site data, and a host/consortium; I cannot create those institutional permissions on your behalf.

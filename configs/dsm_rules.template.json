@@ -1,0 +1,19 @@
+{
+  "verified": false,
+  "jurisdiction": "FILL WITH APPLICABLE CERC/SERC JURISDICTION",
+  "regulation_id": "FILL WITH ORDER / REGULATION IDENTIFIER",
+  "version": "FILL WITH VERSION / AMENDMENT",
+  "effective_from": "YYYY-MM-DD",
+  "effective_to": "YYYY-MM-DD",
+  "source_url": "https://official-regulator-domain/order",
+  "band_basis": "installed_capacity_percent",
+  "application": "whole_deviation_rate",
+  "exempt_below_percent": 0.0,
+  "bands": [
+    {
+      "upper_percent": null,
+      "rate_inr_per_mwh": 0.0
+    }
+  ],
+  "notes": "Template only. Replace with the exact verified rule, units, exemptions, band semantics and formula. The assessment command refuses to run until verified=true."
+}

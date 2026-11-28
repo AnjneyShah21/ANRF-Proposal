@@ -26,6 +26,11 @@ class Decision:
 
 def select_action(candidates, *, weights=None, max_latency_ms=30000, memory_mb=float("inf"), minimum_reliability=0.0, previous=None):
     w=weights or {"energy":.15,"latency":.15,"communication":.05,"error":.30,"grid":.30,"switch":.05}
+    for c in candidates:
+        costs=(c.energy_wh,c.latency_ms,c.communication_cost,c.switch_cost)
+        if any(v<0 for v in costs) or not 0<=c.error_risk<=1 or not 0<=c.grid_risk<=1:
+            raise ValueError(f"invalid candidate cost or risk for {c.name}")
+    if any(v<0 for v in w.values()) or sum(w.values())<=0: raise ValueError("GARA weights must be nonnegative with positive total")
     eligible=[]; scores={}
     feasible=[c for c in candidates if c.available and c.latency_ms<=max_latency_ms and c.memory_mb<=memory_mb and 1-c.error_risk>=minimum_reliability]
     keys=("energy","latency","communication","error","grid","switch")
